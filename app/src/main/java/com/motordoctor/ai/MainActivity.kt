@@ -176,17 +176,18 @@ val kamera = rememberLauncherForActivityResult(
                         }
                     }
 
-                    if (foto != null) {
-                        Spacer(Modifier.height(12.dp))
-                        AsyncImage(
-                            model = foto,
-                            contentDescription = "Foto komponen motor",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(190.dp),
-                            contentScale = ContentScale.Crop
-                        )
-                    }
+                    if (foto != null || fotoKamera != null) {
+    Spacer(Modifier.height(12.dp))
+
+    AsyncImage(
+        model = fotoKamera ?: foto,
+        contentDescription = "Foto komponen motor",
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(190.dp),
+        contentScale = ContentScale.Crop
+    )
+}
                 }
             }
 
