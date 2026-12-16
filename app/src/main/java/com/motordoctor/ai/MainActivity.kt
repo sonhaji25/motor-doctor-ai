@@ -5,7 +5,9 @@ import android.os.Bundle
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.app.Activity
+import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,17 +23,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
-import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 private val Navy = Color(0xFF101A29)
 private val Panel = Color(0xFF1D2B3E)
 private val Orange = Color(0xFFFF7A18)
 private val White = Color.White
 private val Muted = Color(0xFFB7C2D0)
+
+private const val SERVER_URL =
+    "https://motor-doctor-ai.sonhaji2504.workers.dev"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,24 +57,28 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MotorDoctorApp() {
 
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var keluhan by remember { mutableStateOf("") }
     var merek by remember { mutableStateOf("Honda") }
     var foto by remember { mutableStateOf<android.net.Uri?>(null) }
     var fotoKamera by remember { mutableStateOf<Bitmap?>(null) }
     var pesan by remember { mutableStateOf("") }
+    var diagnosis by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
 
-    // GALERI
     val galeri = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
             foto = uri
             fotoKamera = null
-            pesan = "Foto dari galeri berhasil dipilih."
+            pesan = "Foto galeri berhasil dipilih."
+            diagnosis = ""
         }
     }
 
-    // KAMERA
     val kamera = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
@@ -70,12 +86,12 @@ fun MotorDoctorApp() {
             fotoKamera = bitmap
             foto = null
             pesan = "Foto kamera berhasil diambil."
+            diagnosis = ""
         } else {
             pesan = "Pengambilan foto dibatalkan."
         }
     }
 
-    // PERINTAH SUARA
     val suara = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -144,27 +160,20 @@ fun MotorDoctorApp() {
 
             Text("PILIH MEREK MOTOR", color = White)
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                listOf("Honda", "Yamaha", "Suzuki").forEach {
-                    FilterChip(
-                        selected = merek == it,
-                        onClick = { merek = it },
-                        label = { Text(it) }
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                listOf("Kawasaki", "Vespa").forEach {
-                    FilterChip(
-                        selected = merek == it,
-                        onClick = { merek = it },
-                        label = { Text(it) }
-                    )
+            listOf(
+                listOf("Honda", "Yamaha", "Suzuki"),
+                listOf("Kawasaki", "Vespa")
+            ).forEach { group ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    group.forEach { brand ->
+                        FilterChip(
+                            selected = merek == brand,
+                            onClick = { merek = brand },
+                            label = { Text(brand) }
+                        )
+                    }
                 }
             }
 
@@ -180,7 +189,6 @@ fun MotorDoctorApp() {
                         .padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-
                     Text("📷", fontSize = 42.sp)
 
                     Text(
@@ -195,9 +203,7 @@ fun MotorDoctorApp() {
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = {
-                                kamera.launch(null)
-                            },
+                            onClick = { kamera.launch(null) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Orange
                             )
@@ -206,9 +212,7 @@ fun MotorDoctorApp() {
                         }
 
                         OutlinedButton(
-                            onClick = {
-                                galeri.launch("image/*")
-                            }
+                            onClick = { galeri.launch("image/*") }
                         ) {
                             Text("GALERI", color = White)
                         }
@@ -219,7 +223,7 @@ fun MotorDoctorApp() {
 
                         AsyncImage(
                             model = fotoKamera ?: foto,
-                            contentDescription = "Foto komponen motor",
+                            contentDescription = "Foto motor",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(190.dp),
@@ -239,7 +243,7 @@ fun MotorDoctorApp() {
                 onValueChange = { keluhan = it },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
-                    Text("Contoh: motor susah hidup...")
+                    Text("Contoh: motor susah hidup, mesin berisik...")
                 },
                 minLines = 3
             )
@@ -265,9 +269,8 @@ fun MotorDoctorApp() {
                         }
 
                         suara.launch(intent)
-
                     } catch (e: Exception) {
-                        pesan = "Fitur suara tidak tersedia di HP ini."
+                        pesan = "Fitur suara tidak tersedia."
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -283,14 +286,51 @@ fun MotorDoctorApp() {
 
             Button(
                 onClick = {
-                    pesan = if (keluhan.isBlank() &&
+                    if (keluhan.isBlank() &&
                         foto == null && fotoKamera == null
                     ) {
-                        "Masukkan keluhan atau pilih foto terlebih dahulu."
+                        pesan = "Masukkan keluhan atau pilih foto dahulu."
                     } else {
-                        "Data diterima. Diagnosis AI belum terhubung ke server."
+                        loading = true
+                        diagnosis = ""
+                        pesan = "Menghubungkan ke MOTOR DOCTOR AI..."
+
+                        scope.launch {
+                            try {
+                                val hasil = withContext(Dispatchers.IO) {
+                                    val bitmap = fotoKamera ?: foto?.let {
+                                        context.contentResolver
+                                            .openInputStream(it)
+                                            ?.use { stream ->
+                                                BitmapFactory.decodeStream(stream)
+                                            }
+                                    }
+
+                                    var imageData: String? = null
+
+                                    if (bitmap != null) {
+                                        imageData = prepareImage(bitmap)
+                                    }
+
+                                    requestDiagnosis(
+                                        merek = merek,
+                                        keluhan = keluhan,
+                                        imageBase64 = imageData
+                                    )
+                                }
+
+                                diagnosis = hasil
+                                pesan = "Diagnosis berhasil diterima!"
+
+                            } catch (e: Exception) {
+                                pesan = "Gagal: ${e.message ?: "Periksa koneksi internet."}"
+                            } finally {
+                                loading = false
+                            }
+                        }
                     }
                 },
+                enabled = !loading,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp),
@@ -298,10 +338,18 @@ fun MotorDoctorApp() {
                     containerColor = Orange
                 )
             ) {
-                Text(
-                    "MULAI DIAGNOSA",
-                    fontWeight = FontWeight.Bold
-                )
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(23.dp),
+                        color = White,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        "MULAI DIAGNOSA AI",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             if (pesan.isNotEmpty()) {
@@ -309,6 +357,34 @@ fun MotorDoctorApp() {
                     pesan,
                     color = Orange
                 )
+            }
+
+            if (diagnosis.isNotEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = Panel
+                    ),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(
+                        Modifier.padding(18.dp)
+                    ) {
+                        Text(
+                            "HASIL DIAGNOSIS AI",
+                            color = Orange,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Text(
+                            diagnosis,
+                            color = White,
+                            lineHeight = 23.sp
+                        )
+                    }
+                }
             }
 
             Text(
@@ -325,8 +401,8 @@ fun MotorDoctorApp() {
 
             FeatureCard(
                 "📋",
-                "Riwayat pemeriksaan",
-                "Riwayat diagnosis motor"
+                "Diagnosis AI",
+                "Analisis foto dan keluhan motor"
             )
 
             FeatureCard(
@@ -334,7 +410,141 @@ fun MotorDoctorApp() {
                 "Panduan perbaikan",
                 "Panduan pemeriksaan teknisi"
             )
+
+            Text(
+                "Gunakan hasil AI sebagai panduan awal. " +
+                "Pastikan pemeriksaan teknisi sebelum perbaikan.",
+                color = Muted,
+                fontSize = 11.sp
+            )
         }
+    }
+}
+
+private fun prepareImage(bitmap: Bitmap): String {
+
+    val maxSize = 1280
+    val ratio = minOf(
+        1f,
+        maxSize.toFloat() / maxOf(bitmap.width, bitmap.height)
+    )
+
+    var image = if (ratio < 1f) {
+        Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * ratio).toInt().coerceAtLeast(1),
+            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+    } else {
+        bitmap
+    }
+
+    var quality = 80
+    var bytes: ByteArray
+
+    do {
+        val output = ByteArrayOutputStream()
+        image.compress(
+            Bitmap.CompressFormat.JPEG,
+            quality,
+            output
+        )
+        bytes = output.toByteArray()
+
+        if (bytes.size <= 3_000_000) break
+
+        quality -= 10
+
+    } while (quality >= 40)
+
+    if (bytes.size > 3_000_000) {
+        image = Bitmap.createScaledBitmap(
+            image,
+            (image.width * 0.7f).toInt().coerceAtLeast(1),
+            (image.height * 0.7f).toInt().coerceAtLeast(1),
+            true
+        )
+
+        val output = ByteArrayOutputStream()
+        image.compress(Bitmap.CompressFormat.JPEG, 65, output)
+        bytes = output.toByteArray()
+    }
+
+    return Base64.encodeToString(bytes, Base64.NO_WRAP)
+}
+
+private fun requestDiagnosis(
+    merek: String,
+    keluhan: String,
+    imageBase64: String?
+): String {
+
+    val connection = URL(SERVER_URL).openConnection()
+        as HttpURLConnection
+
+    try {
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 30000
+        connection.readTimeout = 90000
+        connection.doOutput = true
+        connection.setRequestProperty(
+            "Content-Type",
+            "application/json"
+        )
+
+        val body = JSONObject().apply {
+            put(
+                "prompt",
+                "Merek motor: $merek. Keluhan: $keluhan"
+            )
+
+            if (imageBase64 != null) {
+                put("imageBase64", imageBase64)
+                put("mimeType", "image/jpeg")
+            }
+        }
+
+        connection.outputStream.use {
+            it.write(body.toString().toByteArray(Charsets.UTF_8))
+        }
+
+        val status = connection.responseCode
+
+        val responseText = (
+            if (status in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+        )?.bufferedReader()?.use {
+            it.readText()
+        } ?: ""
+
+        val response = JSONObject(responseText)
+
+        if (status !in 200..299) {
+            throw Exception(
+                response.optString(
+                    "detail",
+                    response.optString("error", "HTTP $status")
+                )
+            )
+        }
+
+        if (!response.optBoolean("success")) {
+            throw Exception(
+                response.optString("error", "Diagnosis gagal")
+            )
+        }
+
+        return response.optString(
+            "diagnosis",
+            "Belum ada hasil diagnosis."
+        )
+
+    } finally {
+        connection.disconnect()
     }
 }
 
