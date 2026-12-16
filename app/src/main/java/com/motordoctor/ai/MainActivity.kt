@@ -50,13 +50,20 @@ fun MotorDoctorApp() {
         foto = uri
     }
 
-    val kamera = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicturePreview()
-    ) { bitmap ->
-        if (bitmap != null) {
-            pesan = "Foto berhasil diambil. Untuk pratinjau kamera, kita lanjutkan penyimpanan foto berikutnya."
-        }
+    var fotoKamera by remember {
+    mutableStateOf<android.graphics.Bitmap?>(null)
+}
+
+val kamera = rememberLauncherForActivityResult(
+    ActivityResultContracts.TakePicturePreview()
+) { bitmap ->
+    if (bitmap != null) {
+        fotoKamera = bitmap
+        pesan = "Foto kamera berhasil diambil."
+    } else {
+        pesan = "Kamera dibatalkan atau gagal mengambil foto."
     }
+}
 
     MaterialTheme {
         Column(
